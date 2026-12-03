@@ -1,6 +1,6 @@
 "auto";
 
-// 在 AutoX.js 中设置每天 21:00 运行；锁屏时等待解锁，失败后当晚重试。
+// 需在 AutoX.js 中手动创建每天 21:00 的定时任务；锁屏时等待解锁，失败后当晚重试。
 
 var WECHAT_PACKAGE = "com.tencent.mm";
 var CHECKIN_HOUR = 21;
