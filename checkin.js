@@ -1,6 +1,6 @@
 "auto";
 
-// 需在 AutoX.js 中手动创建每天 21:00 的定时任务；锁屏时等待解锁，失败后当晚重试。
+// 首次运行时创建每天 21:00 的 AutoX.js 定时任务；锁屏时等待解锁，失败后当晚重试。
 
 var WECHAT_PACKAGE = "com.tencent.mm";
 var CHECKIN_HOUR = 21;
@@ -8,6 +8,38 @@ var LOCK_CHECK_INTERVAL_MS = 15 * 1000;
 var RETRY_INTERVAL_MS = 5 * 60 * 1000;
 var PAGE_STATES = ["打卡成功", "今日已打卡", "立即打卡", "无需打卡", "暂不可打卡", "获取不到定位"];
 var checkinStorage = storages.create("csu-zhxg-checkin");
+
+function findTaskForScript(taskManager, scriptPath) {
+  var tasks = taskManager.getAllTasksAsList();
+  for (var i = 0; i < tasks.size(); i++) {
+    var task = tasks.get(i);
+    if (String(task.getScriptPath()) === scriptPath) return task;
+  }
+  return null;
+}
+
+function ensureDailyTask() {
+  var source = engines.myEngine().getSource();
+  if (typeof source.getFile !== "function" || !source.getFile().isFile()) {
+    throw new Error("请先把脚本保存为手机上的 .js 文件，再从 AutoX.js 运行");
+  }
+  var scriptPath = String(source.getFile().getAbsolutePath());
+  var taskManager = Packages.org.autojs.autojs.timing.TimedTaskManager.INSTANCE;
+  var task = findTaskForScript(taskManager, scriptPath);
+  if (task) {
+    if (task.isDaily() && Number(task.getMillis()) === CHECKIN_HOUR * 60 * 60 * 1000) return false;
+    throw new Error("此脚本已有其他定时任务，请先在 AutoX.js 中检查并删除旧任务");
+  }
+
+  // AutoX.js v6.6.8 异步写入定时任务，注册后检查任务是否真的排上日程。
+  Packages.org.autojs.autojs.autojs.api.timing.TimedTasks.INSTANCE.daily(scriptPath, CHECKIN_HOUR, 0);
+  for (var i = 0; i < 20; i++) {
+    sleep(500);
+    task = findTaskForScript(taskManager, scriptPath);
+    if (task && task.isScheduled()) return true;
+  }
+  throw new Error("未确认 21:00 定时任务已创建，请检查 AutoX.js 任务列表");
+}
 
 function hasText(label) {
   return text(label).exists();
@@ -81,6 +113,18 @@ function checkinOnce() {
   } else {
     throw new Error(state || "未加载出平安打卡页面");
   }
+}
+
+try {
+  if (ensureDailyTask()) {
+    console.log("已创建每天 21:00 的定时任务");
+    toast("已创建每天 21:00 的定时任务");
+  } else {
+    console.log("每天 21:00 的定时任务已存在");
+  }
+} catch (error) {
+  console.error("创建定时任务失败：" + error.message);
+  toast("创建定时任务失败，请查看 AutoX.js 日志");
 }
 
 var now = new Date();
