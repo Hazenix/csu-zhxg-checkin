@@ -1,13 +1,20 @@
 "auto";
 
-// 在 AutoX.js 中设置每日定时运行。运行时手机需已解锁，微信需保持登录。
-auto.waitFor();
+// 在 AutoX.js 中设置每天 21:00 运行；锁屏时等待解锁，失败后当晚重试。
 
 var WECHAT_PACKAGE = "com.tencent.mm";
+var CHECKIN_HOUR = 21;
+var LOCK_CHECK_INTERVAL_MS = 15 * 1000;
+var RETRY_INTERVAL_MS = 5 * 60 * 1000;
 var PAGE_STATES = ["打卡成功", "今日已打卡", "立即打卡", "无需打卡", "暂不可打卡", "获取不到定位"];
+var checkinStorage = storages.create("csu-zhxg-checkin");
 
 function hasText(label) {
   return text(label).exists();
+}
+
+function isWechatMain() {
+  return hasText("发现") && hasText("通讯录");
 }
 
 function waitForAny(labels, timeoutMs) {
@@ -22,6 +29,7 @@ function waitForAny(labels, timeoutMs) {
 }
 
 function tapText(label, timeoutMs) {
+  if (currentPackage() !== WECHAT_PACKAGE) throw new Error("微信界面被切走");
   var node = text(label).findOne(timeoutMs);
   if (!node) throw new Error("找不到“" + label + "”");
 
@@ -38,36 +46,33 @@ function tapText(label, timeoutMs) {
 }
 
 function openCheckinPage() {
-  app.launchPackage(WECHAT_PACKAGE);
+  if (!app.launchPackage(WECHAT_PACKAGE)) throw new Error("无法打开微信");
   sleep(2000);
 
-  if (waitForAny(PAGE_STATES, 2000)) return;
-  if (!hasText("服务大厅")) {
-    // 微信可能停在上次打开的小程序内，先返回主界面。
-    for (var i = 0; i < 6 && !hasText("发现"); i++) {
-      back();
-      sleep(700);
-    }
-    if (!hasText("发现")) throw new Error("未找到微信主界面的“发现”入口");
-    tapText("发现", 3000);
-    tapText("小程序", 6000);
-    tapText("智慧学工", 8000);
+  // 必须重新进入页面，避免把昨天留在屏幕上的“打卡成功”误当成今天的结果。
+  for (var i = 0; i < 8 && !isWechatMain(); i++) {
+    back();
+    sleep(700);
   }
+  if (!isWechatMain()) throw new Error("未找到微信主界面");
 
+  tapText("发现", 3000);
+  tapText("小程序", 6000);
+  tapText("智慧学工", 8000);
   tapText("服务大厅", 12000);
   tapText("平安打卡", 10000);
 }
 
-try {
+function checkinOnce() {
   openCheckinPage();
   var state = waitForAny(PAGE_STATES, 20000);
   if (state === "打卡成功" || state === "今日已打卡" || state === "无需打卡") {
-    console.log(state);
+    return state;
   } else if (state === "立即打卡") {
     tapText("立即打卡", 3000);
     var result = waitForAny(["打卡成功", "今日已打卡", "获取不到定位"], 25000);
     if (result === "打卡成功" || result === "今日已打卡") {
-      console.log("平安打卡成功");
+      return result;
     } else if (result === "获取不到定位") {
       throw new Error("获取不到定位，请检查微信定位权限和手机定位开关");
     } else {
@@ -76,8 +81,49 @@ try {
   } else {
     throw new Error(state || "未加载出平安打卡页面");
   }
-} catch (error) {
-  console.error("平安打卡失败：" + error.message);
-  toast("平安打卡失败，请查看 AutoX.js 日志");
-  throw error;
+}
+
+var now = new Date();
+var today = now.toDateString();
+var midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+if (now.getHours() < CHECKIN_HOUR || checkinStorage.get("lastDoneDay") === today) {
+  console.log("当前不需要打卡");
+  exit();
+}
+
+auto.waitFor();
+var keyguard = context.getSystemService("keyguard");
+if (!keyguard) throw new Error("无法检查手机锁屏状态");
+
+function pauseBeforeMidnight(intervalMs) {
+  var remainingMs = midnight - Date.now();
+  if (remainingMs > 0) sleep(Math.min(intervalMs, remainingMs));
+}
+
+while (Date.now() < midnight) {
+  if (checkinStorage.get("lastDoneDay") === today) break;
+  if (keyguard.isKeyguardLocked()) {
+    pauseBeforeMidnight(LOCK_CHECK_INTERVAL_MS);
+    continue;
+  }
+
+  var previousPackage = currentPackage();
+  try {
+    var result = checkinOnce();
+    if (new Date().toDateString() !== today) throw new Error("打卡跨过午夜，请人工核对结果");
+    checkinStorage.put("lastDoneDay", today);
+    console.log("平安打卡已完成：" + result);
+    break;
+  } catch (error) {
+    console.error("平安打卡未完成：" + error.message + "；稍后重试");
+  } finally {
+    if (previousPackage && previousPackage !== WECHAT_PACKAGE && currentPackage() === WECHAT_PACKAGE) {
+      try { app.launchPackage(previousPackage); } catch (ignored) {}
+    }
+  }
+  pauseBeforeMidnight(RETRY_INTERVAL_MS);
+}
+
+if (checkinStorage.get("lastDoneDay") !== today) {
+  console.error("今天未完成平安打卡，请检查 AutoX.js 日志");
 }
