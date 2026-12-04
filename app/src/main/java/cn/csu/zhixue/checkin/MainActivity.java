@@ -19,6 +19,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.view.accessibility.AccessibilityManager;
 
+import java.time.LocalDate;
+
 public final class MainActivity extends Activity {
     private TextView statusView;
     private Button startButton;
@@ -175,6 +177,10 @@ public final class MainActivity extends Activity {
                 + "\n最近结果：" + result);
         startButton.setText(enabled ? "修复授权并继续打卡" : "开启每天 21:00 打卡");
         startButton.setVisibility(ready ? View.GONE : View.VISIBLE);
+        boolean doneToday = LocalDate.now().toString().equals(
+                CheckinSchedule.prefs(this).getString("doneDay", ""));
+        runButton.setText(doneToday ? "今日已完成" : "现在尝试打卡");
+        runButton.setEnabled(!doneToday);
         runButton.setVisibility(ready ? View.VISIBLE : View.GONE);
         stopButton.setVisibility(enabled ? View.VISIBLE : View.GONE);
     }
