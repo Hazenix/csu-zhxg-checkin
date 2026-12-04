@@ -1,0 +1,16 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'cn.csu.zhixue.checkin'
+    compileSdk 37
+
+    defaultConfig {
+        applicationId 'cn.csu.zhixue.checkin'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+}
+
+dependencies { testImplementation 'junit:junit:4.13.2' }

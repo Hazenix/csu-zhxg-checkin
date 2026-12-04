@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">打卡时读取微信的导航和打卡文字；不会保存聊天内容。</string>
+</resources>
