@@ -23,10 +23,13 @@ import java.time.LocalDate;
 
 public final class MainActivity extends Activity {
     private TextView statusView;
+    private TextView accessibilityGuide;
+    private TextView alarmGuide;
+    private Button accessibilityButton;
+    private Button alarmButton;
     private Button startButton;
     private Button stopButton;
     private Button runButton;
-    private String requestedSetting = "";
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -52,16 +55,51 @@ public final class MainActivity extends Activity {
         content.addView(title);
 
         TextView explanation = new TextView(this);
-        explanation.setText("每天 21:00 自动尝试打卡。锁屏时等待解锁；失败后每 5 分钟重试，当天结束后停止。微信须已登录，首次定位授权须在微信中完成。\n\n应用在打卡时查找微信的导航和打卡文字，不保存账号、令牌或坐标。");
+        explanation.setText("每天 21:00 自动尝试打卡。首次使用，请按下面两步完成系统授权；从设置返回后，这里的状态会自动更新。");
         explanation.setTextSize(16);
         explanation.setTextColor(Color.rgb(55, 65, 75));
         explanation.setLineSpacing(dp(4), 1);
         content.addView(explanation);
 
+        accessibilityGuide = new TextView(this);
+        accessibilityGuide.setTextSize(16);
+        accessibilityGuide.setTextColor(Color.rgb(25, 35, 46));
+        accessibilityGuide.setLineSpacing(dp(4), 1);
+        accessibilityGuide.setPadding(0, dp(24), 0, dp(8));
+        content.addView(accessibilityGuide);
+
+        accessibilityButton = new Button(this);
+        accessibilityButton.setText("打开无障碍设置");
+        accessibilityButton.setMinHeight(dp(48));
+        accessibilityButton.setAllCaps(false);
+        accessibilityButton.setOnClickListener(view -> openSetting(Settings.ACTION_ACCESSIBILITY_SETTINGS, false));
+        content.addView(accessibilityButton);
+
+        alarmGuide = new TextView(this);
+        alarmGuide.setTextSize(16);
+        alarmGuide.setTextColor(Color.rgb(25, 35, 46));
+        alarmGuide.setLineSpacing(dp(4), 1);
+        alarmGuide.setPadding(0, dp(24), 0, dp(8));
+        content.addView(alarmGuide);
+
+        alarmButton = new Button(this);
+        alarmButton.setText("打开闹钟和提醒设置");
+        alarmButton.setMinHeight(dp(48));
+        alarmButton.setAllCaps(false);
+        alarmButton.setOnClickListener(view -> openSetting(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true));
+        content.addView(alarmButton);
+
+        TextView locationGuide = new TextView(this);
+        locationGuide.setText("微信定位：首次实际打卡时，如果微信询问位置权限，请选择允许，并保持手机定位开启。");
+        locationGuide.setTextSize(15);
+        locationGuide.setTextColor(Color.rgb(55, 65, 75));
+        locationGuide.setPadding(0, dp(24), 0, 0);
+        content.addView(locationGuide);
+
         statusView = new TextView(this);
         statusView.setTextSize(16);
         statusView.setTextColor(Color.rgb(25, 35, 46));
-        statusView.setPadding(0, dp(28), 0, dp(20));
+        statusView.setPadding(0, dp(24), 0, dp(16));
         content.addView(statusView);
 
         startButton = new Button(this);
@@ -71,8 +109,10 @@ public final class MainActivity extends Activity {
         startButton.setTextColor(Color.WHITE);
         startButton.setBackgroundTintList(ColorStateList.valueOf(Color.rgb(21, 91, 144)));
         startButton.setOnClickListener(view -> {
-            CheckinSchedule.prefs(this).edit().putBoolean("setupRequested", true).apply();
-            continueSetup(true);
+            if (isAccessibilityEnabled() && CheckinSchedule.canUseExactAlarms(this)) {
+                CheckinSchedule.enable(this);
+                refresh();
+            }
         });
         content.addView(startButton);
 
@@ -93,7 +133,6 @@ public final class MainActivity extends Activity {
         stopButton.setMinHeight(dp(48));
         stopButton.setAllCaps(false);
         stopButton.setOnClickListener(view -> {
-            CheckinSchedule.prefs(this).edit().remove("setupRequested").apply();
             CheckinSchedule.disable(this);
             refresh();
         });
@@ -121,35 +160,16 @@ public final class MainActivity extends Activity {
             CheckinSchedule.restore(this);
         }
         refresh();
-        if (CheckinSchedule.prefs(this).getBoolean("setupRequested", false)) continueSetup(false);
     }
 
-    private void continueSetup(boolean tapped) {
-        if (!isAccessibilityEnabled()) {
-            openSetting("accessibility", Settings.ACTION_ACCESSIBILITY_SETTINGS, tapped);
-            return;
-        }
-        if (!CheckinSchedule.canUseExactAlarms(this)) {
-            openSetting("alarm", Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, tapped);
-            return;
-        }
-        CheckinSchedule.enable(this);
-        CheckinSchedule.prefs(this).edit().remove("setupRequested").apply();
-        requestedSetting = "";
-        refresh();
-    }
-
-    private void openSetting(String step, String action, boolean tapped) {
-        if (!tapped && step.equals(requestedSetting)) return;
-        requestedSetting = step;
+    private void openSetting(String action, boolean exactAlarm) {
         Intent intent = new Intent(action);
-        if (Build.VERSION.SDK_INT >= 31 && "alarm".equals(step)) {
+        if (Build.VERSION.SDK_INT >= 31 && exactAlarm) {
             intent.setData(Uri.parse("package:" + getPackageName()));
         }
         try {
             startActivity(intent);
         } catch (ActivityNotFoundException error) {
-            requestedSetting = "";
             CheckinSchedule.setStatus(this, "系统没有找到授权页面，请在设置中手动开启相关权限");
             refresh();
         }
@@ -171,12 +191,19 @@ public final class MainActivity extends Activity {
         boolean enabled = CheckinSchedule.isEnabled(this);
         String result = CheckinSchedule.prefs(this).getString("status", "尚未执行打卡");
         boolean ready = enabled && accessibility && alarm;
-        statusView.setText("无障碍：" + (accessibility ? "已开启" : "待授权")
-                + "\n精确闹钟：" + (alarm ? "已允许" : "待授权")
-                + "\n定时任务：" + (ready ? "已开启" : enabled ? "待修复授权" : "未开启")
+        accessibilityGuide.setText(accessibility
+                ? "1. 无障碍服务 · 已开启"
+                : "1. 无障碍服务 · 待开启\n用于在打卡时操作微信。进入设置后，找到“已下载的应用”或“已安装的服务” → “智慧学工打卡” → 开启“使用智慧学工打卡”，再点“允许”。");
+        accessibilityButton.setVisibility(accessibility ? View.GONE : View.VISIBLE);
+        alarmGuide.setText(alarm
+                ? "2. 精确闹钟 · 已允许"
+                : "2. 精确闹钟 · 待允许\n用于每天 21:00 启动任务。进入设置后，打开“允许设置闹钟和提醒”。");
+        alarmButton.setVisibility(alarm ? View.GONE : View.VISIBLE);
+        statusView.setText("定时任务：" + (ready ? "已开启" : enabled ? "授权失效，修复后自动恢复" : "未开启")
                 + "\n最近结果：" + result);
-        startButton.setText(enabled ? "修复授权并继续打卡" : "开启每天 21:00 打卡");
-        startButton.setVisibility(ready ? View.GONE : View.VISIBLE);
+        startButton.setText(accessibility && alarm ? "开启每天 21:00 打卡" : "完成上方授权后开启定时打卡");
+        startButton.setEnabled(accessibility && alarm);
+        startButton.setVisibility(enabled ? View.GONE : View.VISIBLE);
         boolean doneToday = LocalDate.now().toString().equals(
                 CheckinSchedule.prefs(this).getString("doneDay", ""));
         runButton.setText(doneToday ? "今日已完成" : "现在尝试打卡");
