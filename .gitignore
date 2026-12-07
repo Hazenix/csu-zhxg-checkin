@@ -5,3 +5,7 @@ local.properties
 *.iml
 *.apk
 dist/
+release-signing.env
+*.jks
+*.p12
+*.lineage
