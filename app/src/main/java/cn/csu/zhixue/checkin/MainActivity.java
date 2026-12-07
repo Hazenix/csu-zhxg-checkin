@@ -1,40 +1,50 @@
 package cn.csu.zhixue.checkin;
 
-import android.accessibilityservice.AccessibilityServiceInfo;
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.graphics.Color;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.view.accessibility.AccessibilityManager;
+import android.widget.Toast;
 
-import java.time.LocalDate;
 
 public final class MainActivity extends Activity {
-    private TextView statusView;
-    private TextView accessibilityGuide;
+    private TextView authGuide;
+    private TextView locationGuide;
     private TextView alarmGuide;
-    private Button accessibilityButton;
+    private TextView notificationGuide;
+    private TextView statusView;
+    private EditText usernameInput;
+    private EditText passwordInput;
+    private Button locationButton;
     private Button alarmButton;
+    private Button notificationButton;
     private Button startButton;
-    private Button stopButton;
     private Button runButton;
+    private Button stopButton;
+    private Button clearCredentialsButton;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CheckinSchedule.migrateLegacy(this);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
+        content.setBackgroundColor(Color.WHITE);
         content.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
@@ -45,98 +55,91 @@ public final class MainActivity extends Activity {
             }
             return insets;
         });
-        content.setBackgroundColor(Color.WHITE);
+        content.addView(label("智慧学工平安打卡", 26));
+        content.addView(label("每天 21:00 用后台请求打卡。不会打开微信或点击屏幕；执行时会短暂显示定位通知。首次设置请完成登录、位置和闹钟授权。", 16));
 
-        TextView title = new TextView(this);
-        title.setText("智慧学工平安打卡");
-        title.setTextSize(26);
-        title.setTextColor(Color.rgb(25, 35, 46));
-        title.setPadding(0, 0, 0, dp(18));
-        content.addView(title);
+        authGuide = label("", 16);
+        content.addView(authGuide);
+        Button loginButton = button("方式 1：打开学校登录页", false);
+        loginButton.setOnClickListener(view -> startActivityForResult(
+                new Intent(this, LoginActivity.class), 1));
+        content.addView(loginButton);
+        content.addView(label("方式 2：自愿保存账号密码。校园会话失效时在后台重新登录。密码只加密保存在本机；学校要求验证码或二次验证时，仍需手动登录。", 15));
+        usernameInput = new EditText(this);
+        usernameInput.setHint("学号 / 工号");
+        usernameInput.setSingleLine(true);
+        content.addView(usernameInput);
+        passwordInput = new EditText(this);
+        passwordInput.setHint("统一身份认证密码");
+        passwordInput.setSingleLine(true);
+        passwordInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        content.addView(passwordInput);
+        Button saveCredentialsButton = button("保存账号密码并开启自动续期", false);
+        saveCredentialsButton.setOnClickListener(view -> saveCredentials());
+        content.addView(saveCredentialsButton);
+        Button verifyCredentialsButton = button("验证账号密码能否在后台登录", false);
+        verifyCredentialsButton.setOnClickListener(view -> {
+            verifyCredentialsButton.setEnabled(false);
+            CheckinSchedule.setStatus(this, "正在验证后台账号密码登录");
+            refresh();
+            new Thread(() -> {
+                try {
+                    CheckinApi.verifyCredentials(this);
+                    CheckinSchedule.setStatus(this, "后台账号密码登录验证成功");
+                    CheckinSchedule.onAuthReady(this);
+                } catch (Exception error) {
+                    CheckinSchedule.setStatus(this, "后台登录验证失败：" + error.getMessage());
+                }
+                runOnUiThread(() -> {
+                    verifyCredentialsButton.setEnabled(true);
+                    refresh();
+                });
+            }, "zhxg-verify-login").start();
+        });
+        content.addView(verifyCredentialsButton);
+        clearCredentialsButton = button("清除本机保存的账号密码", false);
+        clearCredentialsButton.setOnClickListener(view -> clearCredentials());
+        content.addView(clearCredentialsButton);
 
-        TextView explanation = new TextView(this);
-        explanation.setText("每天 21:00 自动尝试打卡。首次使用，请按下面两步完成系统授权；从设置返回后，这里的状态会自动更新。");
-        explanation.setTextSize(16);
-        explanation.setTextColor(Color.rgb(55, 65, 75));
-        explanation.setLineSpacing(dp(4), 1);
-        content.addView(explanation);
-
-        accessibilityGuide = new TextView(this);
-        accessibilityGuide.setTextSize(16);
-        accessibilityGuide.setTextColor(Color.rgb(25, 35, 46));
-        accessibilityGuide.setLineSpacing(dp(4), 1);
-        accessibilityGuide.setPadding(0, dp(24), 0, dp(8));
-        content.addView(accessibilityGuide);
-
-        accessibilityButton = new Button(this);
-        accessibilityButton.setText("打开无障碍设置");
-        accessibilityButton.setMinHeight(dp(48));
-        accessibilityButton.setAllCaps(false);
-        accessibilityButton.setOnClickListener(view -> openSetting(Settings.ACTION_ACCESSIBILITY_SETTINGS, false));
-        content.addView(accessibilityButton);
-
-        alarmGuide = new TextView(this);
-        alarmGuide.setTextSize(16);
-        alarmGuide.setTextColor(Color.rgb(25, 35, 46));
-        alarmGuide.setLineSpacing(dp(4), 1);
-        alarmGuide.setPadding(0, dp(24), 0, dp(8));
+        locationGuide = label("", 16);
+        content.addView(locationGuide);
+        locationButton = button("授权位置", false);
+        locationButton.setOnClickListener(view -> requestLocation());
+        content.addView(locationButton);
+        alarmGuide = label("", 16);
         content.addView(alarmGuide);
-
-        alarmButton = new Button(this);
-        alarmButton.setText("打开闹钟和提醒设置");
-        alarmButton.setMinHeight(dp(48));
-        alarmButton.setAllCaps(false);
+        alarmButton = button("允许闹钟和提醒", false);
         alarmButton.setOnClickListener(view -> openSetting(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true));
         content.addView(alarmButton);
+        notificationGuide = label("", 16);
+        content.addView(notificationGuide);
+        notificationButton = button("允许通知", false);
+        notificationButton.setOnClickListener(view -> {
+            if (Build.VERSION.SDK_INT >= 33) requestPermissions(
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS}, 3);
+        });
+        content.addView(notificationButton);
 
-        TextView locationGuide = new TextView(this);
-        locationGuide.setText("微信定位：首次实际打卡时，如果微信询问位置权限，请选择允许，并保持手机定位开启。");
-        locationGuide.setTextSize(15);
-        locationGuide.setTextColor(Color.rgb(55, 65, 75));
-        locationGuide.setPadding(0, dp(24), 0, 0);
-        content.addView(locationGuide);
-
-        statusView = new TextView(this);
-        statusView.setTextSize(16);
-        statusView.setTextColor(Color.rgb(25, 35, 46));
-        statusView.setPadding(0, dp(24), 0, dp(16));
+        statusView = label("", 16);
         content.addView(statusView);
-
-        startButton = new Button(this);
-        startButton.setText("开启每天 21:00 打卡");
-        startButton.setMinHeight(dp(48));
-        startButton.setAllCaps(false);
-        startButton.setTextColor(Color.WHITE);
-        startButton.setBackgroundTintList(ColorStateList.valueOf(Color.rgb(21, 91, 144)));
+        startButton = button("开启每天 21:00 后台打卡", true);
         startButton.setOnClickListener(view -> {
-            if (isAccessibilityEnabled() && CheckinSchedule.canUseExactAlarms(this)) {
-                CheckinSchedule.enable(this);
-                refresh();
-            }
+            try { CheckinSchedule.enable(this); }
+            catch (Exception error) { toast(error.getMessage()); }
+            refresh();
         });
         content.addView(startButton);
-
-        runButton = new Button(this);
-        runButton.setText("现在尝试打卡");
-        runButton.setMinHeight(dp(48));
-        runButton.setAllCaps(false);
-        runButton.setTextColor(Color.WHITE);
-        runButton.setBackgroundTintList(ColorStateList.valueOf(Color.rgb(21, 91, 144)));
+        runButton = button("现在用后台请求测试打卡", true);
         runButton.setOnClickListener(view -> {
-            CheckinSchedule.runNow(this);
+            try { CheckinSchedule.runNow(this); }
+            catch (Exception error) { toast(error.getMessage()); }
             refresh();
         });
         content.addView(runButton);
-
-        stopButton = new Button(this);
-        stopButton.setText("关闭定时打卡");
-        stopButton.setMinHeight(dp(48));
-        stopButton.setAllCaps(false);
-        stopButton.setOnClickListener(view -> {
-            CheckinSchedule.disable(this);
-            refresh();
-        });
+        stopButton = button("关闭定时打卡", false);
+        stopButton.setOnClickListener(view -> { CheckinSchedule.disable(this); refresh(); });
         content.addView(stopButton);
+
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(content);
@@ -155,61 +158,158 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (CheckinSchedule.isEnabled(this) && isAccessibilityEnabled()
-                && CheckinSchedule.canUseExactAlarms(this)) {
-            CheckinSchedule.restore(this);
+        if (CheckinSchedule.isEnabled(this)) CheckinSchedule.restore(this);
+        refresh();
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 1 && resultCode == RESULT_OK) {
+            CheckinSchedule.onAuthReady(this);
+            toast("学校登录成功");
         }
         refresh();
     }
 
-    private void openSetting(String action, boolean exactAlarm) {
-        Intent intent = new Intent(action);
-        if (Build.VERSION.SDK_INT >= 31 && exactAlarm) {
-            intent.setData(Uri.parse("package:" + getPackageName()));
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions,
+            int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        refresh();
+    }
+
+    private void saveCredentials() {
+        String username = usernameInput.getText().toString().trim();
+        String password = passwordInput.getText().toString();
+        if (username.isEmpty() || password.isEmpty()) {
+            toast("请填写学号和密码");
+            return;
         }
         try {
-            startActivity(intent);
-        } catch (ActivityNotFoundException error) {
-            CheckinSchedule.setStatus(this, "系统没有找到授权页面，请在设置中手动开启相关权限");
-            refresh();
+            AuthStore.Session existing = AuthStore.load(this);
+            AuthStore.save(this, new AuthStore.Session(
+                    existing == null ? "" : existing.token,
+                    existing == null ? "" : existing.casual,
+                    existing == null ? "" : existing.casCookie,
+                    username, password));
+            usernameInput.setText("");
+            passwordInput.setText("");
+            CheckinSchedule.onAuthReady(this);
+            toast("账号密码已加密保存在本机");
+        } catch (Exception error) {
+            toast("保存失败：" + error.getClass().getSimpleName());
+        }
+        refresh();
+    }
+
+    private void clearCredentials() {
+        AuthStore.Session existing = AuthStore.load(this);
+        if (existing == null) return;
+        try {
+            AuthStore.save(this, new AuthStore.Session(existing.token, existing.casual,
+                    existing.casCookie));
+            toast("已清除账号密码；会话失效后需手动登录");
+        } catch (Exception error) {
+            toast("清除失败：" + error.getClass().getSimpleName());
+        }
+        refresh();
+    }
+
+    private void requestLocation() {
+        if (!hasForegroundLocation()) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, 2);
+        } else if (!hasBackgroundLocation()) {
+            if (Build.VERSION.SDK_INT == 29) {
+                requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, 4);
+            } else {
+                openSetting(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true);
+            }
         }
     }
 
-    private boolean isAccessibilityEnabled() {
-        AccessibilityManager manager = getSystemService(AccessibilityManager.class);
-        for (AccessibilityServiceInfo service : manager.getEnabledAccessibilityServiceList(
-                AccessibilityServiceInfo.FEEDBACK_ALL_MASK)) {
-            if (getPackageName().equals(service.getResolveInfo().serviceInfo.packageName)
-                    && CheckinService.class.getName().equals(service.getResolveInfo().serviceInfo.name)) return true;
-        }
-        return false;
+    private void openSetting(String action, boolean packageUri) {
+        Intent intent = new Intent(action);
+        if (packageUri) intent.setData(Uri.parse("package:" + getPackageName()));
+        try { startActivity(intent); }
+        catch (ActivityNotFoundException error) { toast("系统没有找到设置页，请手动打开应用权限设置"); }
+    }
+
+    private boolean hasForegroundLocation() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasBackgroundLocation() {
+        return Build.VERSION.SDK_INT < 29 || checkSelfPermission(
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasNotificationPermission() {
+        return Build.VERSION.SDK_INT < 33 || checkSelfPermission(
+                Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
     }
 
     private void refresh() {
-        boolean accessibility = isAccessibilityEnabled();
+        if (statusView == null) return;
+        AuthStore.Session session = AuthStore.load(this);
+        boolean auth = session != null && ((!session.token.isEmpty() && !session.casual.isEmpty())
+                || (!session.username.isEmpty() && !session.password.isEmpty()));
+        boolean autoLogin = session != null && !session.username.isEmpty();
+        boolean location = hasForegroundLocation() && hasBackgroundLocation();
         boolean alarm = CheckinSchedule.canUseExactAlarms(this);
+        boolean notification = hasNotificationPermission();
         boolean enabled = CheckinSchedule.isEnabled(this);
-        String result = CheckinSchedule.prefs(this).getString("status", "尚未执行打卡");
-        boolean ready = enabled && accessibility && alarm;
-        accessibilityGuide.setText(accessibility
-                ? "1. 无障碍服务 · 已开启"
-                : "1. 无障碍服务 · 待开启\n用于在打卡时操作微信。进入设置后，找到“已下载的应用”或“已安装的服务” → “智慧学工打卡” → 开启“使用智慧学工打卡”，再点“允许”。");
-        accessibilityButton.setVisibility(accessibility ? View.GONE : View.VISIBLE);
-        alarmGuide.setText(alarm
-                ? "2. 精确闹钟 · 已允许"
-                : "2. 精确闹钟 · 待允许\n用于每天 21:00 启动任务。进入设置后，打开“允许设置闹钟和提醒”。");
+        authGuide.setText("1. 学校登录 · " + (auth ? "已配置" : "待完成")
+                + "；失效后：" + (autoLogin ? "后台尝试账号密码续期" : "提醒手动登录"));
+        clearCredentialsButton.setVisibility(autoLogin ? View.VISIBLE : View.GONE);
+        locationGuide.setText(!hasForegroundLocation()
+                ? "2. 精确位置 · 待允许。点击授权位置，系统弹窗请选择“精确”和“使用时允许”。"
+                : !hasBackgroundLocation()
+                ? "2. 后台位置 · 待允许。点击授权位置，依次进入“权限”→“位置信息”→“始终允许”。"
+                : "2. 真实位置 · 已允许后台获取");
+        locationButton.setVisibility(location ? View.GONE : View.VISIBLE);
+        alarmGuide.setText(alarm ? "3. 精确闹钟 · 已允许"
+                : "3. 精确闹钟 · 待允许。用于每天 21:00 启动后台任务。");
         alarmButton.setVisibility(alarm ? View.GONE : View.VISIBLE);
-        statusView.setText("定时任务：" + (ready ? "已开启" : enabled ? "授权失效，修复后自动恢复" : "未开启")
-                + "\n最近结果：" + result);
-        startButton.setText(accessibility && alarm ? "开启每天 21:00 打卡" : "完成上方授权后开启定时打卡");
-        startButton.setEnabled(accessibility && alarm);
+        notificationGuide.setText(notification ? "4. 通知 · 已允许"
+                : "4. 通知 · 待允许。用于显示执行状态和登录失效提醒。");
+        notificationButton.setVisibility(notification ? View.GONE : View.VISIBLE);
+        String result = CheckinSchedule.prefs(this).getString("status", "尚未执行打卡");
+        statusView.setText("定时任务：" + (enabled ? "已开启" : "未开启") + "\n最近结果：" + result);
+        boolean ready = auth && location && alarm && notification;
+        startButton.setEnabled(ready && !enabled);
         startButton.setVisibility(enabled ? View.GONE : View.VISIBLE);
-        boolean doneToday = LocalDate.now().toString().equals(
+        boolean doneToday = CheckinSchedule.today().toString().equals(
                 CheckinSchedule.prefs(this).getString("doneDay", ""));
-        runButton.setText(doneToday ? "今日已完成" : "现在尝试打卡");
-        runButton.setEnabled(!doneToday);
-        runButton.setVisibility(ready ? View.VISIBLE : View.GONE);
+        runButton.setEnabled(ready && !doneToday);
+        runButton.setText(doneToday ? "今日已完成" : "现在用后台请求测试打卡");
         stopButton.setVisibility(enabled ? View.VISIBLE : View.GONE);
+    }
+
+    private TextView label(String text, int size) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(Color.rgb(25, 35, 46));
+        view.setPadding(0, dp(12), 0, dp(8));
+        view.setLineSpacing(dp(3), 1);
+        return view;
+    }
+
+    private Button button(String text, boolean primary) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setMinHeight(dp(48));
+        button.setAllCaps(false);
+        if (primary) {
+            button.setTextColor(Color.WHITE);
+            button.setBackgroundTintList(ColorStateList.valueOf(Color.rgb(21, 91, 144)));
+        }
+        return button;
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
     private int dp(int value) {

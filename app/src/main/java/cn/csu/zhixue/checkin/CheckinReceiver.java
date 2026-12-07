@@ -6,6 +6,7 @@ import android.content.Intent;
 
 public final class CheckinReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
+        CheckinSchedule.migrateLegacy(context);
         String action = intent.getAction();
         try {
             if (CheckinSchedule.DAILY.equals(action)) CheckinSchedule.onDailyAlarm(context);
