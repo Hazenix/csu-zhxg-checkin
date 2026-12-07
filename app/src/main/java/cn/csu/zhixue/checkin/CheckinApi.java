@@ -28,8 +28,10 @@ import javax.crypto.spec.SecretKeySpec;
 final class CheckinApi {
     private static final String CAS = "https://ca.csu.edu.cn/authserver/login";
     private static final String CALLBACK = "https://zhxg.csu.edu.cn/fdcwonsun/caslogin_h5.jsp";
-    private static final String SYS = "https://zhxg.csu.edu.cn/gw/basesys";
-    private static final String QXJ = "https://zhxg.csu.edu.cn/gw/qxj/qxj-padkglxx";
+    // The deployed CSU reverse proxy serves these APIs under /znzhxgpt.
+    // /gw in the public H5 bundle currently responds HTTP 405 on this host.
+    private static final String SYS = "https://zhxg.csu.edu.cn/znzhxgpt/basesys";
+    private static final String QXJ = "https://zhxg.csu.edu.cn/znzhxgpt/qxj/qxj-padkglxx";
     private static final String SERVICE = CAS + "?service=";
     private static final Pattern SCRIPT_REDIRECT = Pattern.compile(
             "window\\.location\\.href\\s*=\\s*['\"]([^'\"]+)['\"]");
@@ -360,7 +362,7 @@ final class CheckinApi {
         String location = connection.getHeaderField("Location");
         String responseBody = read(connection);
         connection.disconnect();
-        if (status >= 400) throw new HttpFailure(status);
+        if (status >= 400) throw new HttpFailure(status, method, new URL(url).getPath());
         return new Response(status, url, responseBody, location);
     }
 
@@ -415,6 +417,9 @@ final class CheckinApi {
 
     private static final class HttpFailure extends Exception {
         final int status;
-        HttpFailure(int status) { super("HTTP " + status); this.status = status; }
+        HttpFailure(int status, String method, String path) {
+            super("HTTP " + status + " " + method + " " + path);
+            this.status = status;
+        }
     }
 }
