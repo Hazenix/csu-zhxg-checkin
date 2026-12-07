@@ -10,6 +10,8 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.View;
@@ -24,6 +26,13 @@ import android.widget.Toast;
 
 
 public final class MainActivity extends Activity {
+    private final Handler statusHandler = new Handler(Looper.getMainLooper());
+    private final Runnable statusTicker = new Runnable() {
+        @Override public void run() {
+            refresh();
+            statusHandler.postDelayed(this, 1000);
+        }
+    };
     private TextView authGuide;
     private TextView locationGuide;
     private TextView alarmGuide;
@@ -160,6 +169,12 @@ public final class MainActivity extends Activity {
         super.onResume();
         if (CheckinSchedule.isEnabled(this)) CheckinSchedule.restore(this);
         refresh();
+        statusHandler.postDelayed(statusTicker, 1000);
+    }
+
+    @Override protected void onPause() {
+        statusHandler.removeCallbacks(statusTicker);
+        super.onPause();
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -275,14 +290,20 @@ public final class MainActivity extends Activity {
                 : "4. 通知 · 待允许。用于显示执行状态和登录失效提醒。");
         notificationButton.setVisibility(notification ? View.GONE : View.VISIBLE);
         String result = CheckinSchedule.prefs(this).getString("status", "尚未执行打卡");
-        statusView.setText("定时任务：" + (enabled ? "已开启" : "未开启") + "\n最近结果：" + result);
+        boolean running = CheckinSchedule.isAttemptRunning(this);
+        boolean stale = CheckinSchedule.prefs(this).getBoolean("attemptRunning", false) && !running;
+        String resultLabel = running ? "当前进度：" + result + "（已 "
+                + CheckinSchedule.attemptElapsedSeconds(this) + " 秒）"
+                : stale ? "上次任务超过 2 分钟未返回结果，请核对学校记录后再试"
+                : "最近结果：" + result;
+        statusView.setText("定时任务：" + (enabled ? "已开启" : "未开启") + "\n" + resultLabel);
         boolean ready = auth && location && alarm && notification;
         startButton.setEnabled(ready && !enabled);
         startButton.setVisibility(enabled ? View.GONE : View.VISIBLE);
         boolean doneToday = CheckinSchedule.today().toString().equals(
                 CheckinSchedule.prefs(this).getString("doneDay", ""));
-        runButton.setEnabled(ready && !doneToday);
-        runButton.setText(doneToday ? "今日已完成" : "现在用后台请求测试打卡");
+        runButton.setEnabled(ready && !doneToday && !running);
+        runButton.setText(doneToday ? "今日已完成" : running ? "后台请求正在执行" : "现在用后台请求测试打卡");
         stopButton.setVisibility(enabled ? View.VISIBLE : View.GONE);
     }
 

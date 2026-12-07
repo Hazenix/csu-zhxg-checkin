@@ -65,19 +65,25 @@ final class CheckinApi {
     static Result checkIn(Context context, double longitude, double latitude) throws Exception {
         AuthStore.Session stored = AuthStore.load(context);
         if (stored == null) throw new NeedLogin("请先在应用内登录智慧学工");
+        if (!hasUsableToken(stored.token)) {
+            CheckinSchedule.setStatus(context, "登录态已过期，正在向学校重新登录");
+        }
         AuthStore.Session session = hasUsableToken(stored.token)
                 ? stored : renew(context, stored);
+        CheckinSchedule.setStatus(context, "正在查询今天的打卡状态");
         JSONObject state;
         try {
             state = encryptedPost(QXJ + "/queryKqDkbc", new JSONObject()
                     .put("paramsData", new JSONObject().put("dklb", "PA")), session);
         } catch (HttpFailure error) {
             if (error.status != 400 && error.status != 401 && error.status != 403) throw error;
+            CheckinSchedule.setStatus(context, "学校要求重新登录，正在更新登录态");
             session = renew(context, session);
             state = encryptedPost(QXJ + "/queryKqDkbc", new JSONObject()
                     .put("paramsData", new JSONObject().put("dklb", "PA")), session);
         }
         if (isUnauthorized(state)) {
+            CheckinSchedule.setStatus(context, "学校要求重新登录，正在更新登录态");
             session = renew(context, session);
             state = encryptedPost(QXJ + "/queryKqDkbc", new JSONObject()
                     .put("paramsData", new JSONObject().put("dklb", "PA")), session);
@@ -96,6 +102,7 @@ final class CheckinApi {
 
         JSONObject payload = new JSONObject().put("jd", longitude).put("wd", latitude)
                 .put("dkbc", batch).put("dkdz", "");
+        CheckinSchedule.setStatus(context, "正在提交平安打卡");
         JSONObject submitted;
         try {
             submitted = encryptedPost(QXJ + "/xspadk", payload, session);
@@ -112,6 +119,7 @@ final class CheckinApi {
         if (!isSuccess(submitted)) return new Result(false, true,
                 "提交失败：" + submitted.optString("message", "业务接口未返回成功"));
         // The response can precede persistence; verify today's record before marking done.
+        CheckinSchedule.setStatus(context, "提交已返回成功，正在确认学校记录");
         JSONObject verified = encryptedPost(QXJ + "/queryKqDkbc", new JSONObject()
                 .put("paramsData", new JSONObject().put("dklb", "PA")), session);
         JSONObject after = verified.optJSONObject("data");

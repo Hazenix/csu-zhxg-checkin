@@ -59,6 +59,22 @@ final class CheckinSchedule {
         startCheckin(context, true);
     }
 
+    static boolean isAttemptRunning(Context context) {
+        SharedPreferences state = prefs(context);
+        long started = state.getLong("attemptStartedAt", 0);
+        return state.getBoolean("attemptRunning", false)
+                && started > 0 && System.currentTimeMillis() - started < 2 * 60 * 1000;
+    }
+
+    static long attemptElapsedSeconds(Context context) {
+        long started = prefs(context).getLong("attemptStartedAt", 0);
+        return started == 0 ? 0 : Math.max(0, (System.currentTimeMillis() - started) / 1000);
+    }
+
+    static void finishAttempt(Context context) {
+        prefs(context).edit().putBoolean("attemptRunning", false).apply();
+    }
+
     static void disable(Context context) {
         prefs(context).edit().putBoolean("enabled", false).remove("pendingDay")
                 .remove("stoppedDay").apply();
@@ -158,12 +174,16 @@ final class CheckinSchedule {
     }
 
     private static void startCheckin(Context context, boolean manual) {
+        if (isAttemptRunning(context)) return;
         Intent intent = new Intent(context, BackendCheckinService.class)
                 .putExtra("manual", manual);
+        prefs(context).edit().putBoolean("attemptRunning", true)
+                .putLong("attemptStartedAt", System.currentTimeMillis())
+                .putString("status", "正在启动后台任务").apply();
         try {
             context.startForegroundService(intent);
-            setStatus(context, "后台请求正在执行");
         } catch (Exception error) {
+            finishAttempt(context);
             onAttemptFailure(context, "后台任务启动失败：" + error.getClass().getSimpleName(),
                     true, manual);
         }

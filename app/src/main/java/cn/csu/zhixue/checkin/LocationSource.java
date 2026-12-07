@@ -33,7 +33,7 @@ final class LocationSource {
             @Override public void onLocationChanged(Location location) {
                 Location prior = best.get();
                 if (prior == null || location.getAccuracy() < prior.getAccuracy()) best.set(location);
-                if (location.hasAccuracy() && location.getAccuracy() <= 100) found.countDown();
+                if (location.hasAccuracy() && location.getAccuracy() <= 200) found.countDown();
             }
 
             @Override public void onStatusChanged(String provider, int status,
@@ -57,12 +57,12 @@ final class LocationSource {
         }
         try {
             if (!requested) throw new IllegalStateException("请开启手机定位服务");
-            if (found.getCount() > 0) found.await(18, TimeUnit.SECONDS);
+            if (found.getCount() > 0) found.await(10, TimeUnit.SECONDS);
         } finally {
             manager.removeUpdates(listener);
         }
         Location location = best.get();
-        if (location == null || !fresh(location)) throw new IllegalStateException("18 秒内没有获得当前真实位置");
+        if (location == null || !fresh(location)) throw new IllegalStateException("10 秒内没有获得当前真实位置");
         return wgs84ToGcj02(location.getLongitude(), location.getLatitude());
     }
 

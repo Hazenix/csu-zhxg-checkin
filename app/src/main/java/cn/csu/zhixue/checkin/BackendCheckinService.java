@@ -29,14 +29,17 @@ public final class BackendCheckinService extends Service {
             }
         } catch (Exception error) {
             CheckinSchedule.setStatus(this, "后台定位任务未能启动，请检查位置和通知权限");
+            CheckinSchedule.finishAttempt(this);
             stopSelf(startId);
             return START_NOT_STICKY;
         }
         boolean manual = intent != null && intent.getBooleanExtra("manual", false);
         new Thread(() -> {
             try {
+                CheckinSchedule.setStatus(this, "正在获取当前定位（最多等待 10 秒）");
                 double[] point = LocationSource.currentGcj02(this);
                 if (!manual && !CheckinSchedule.isEnabled(this)) return;
+                CheckinSchedule.setStatus(this, "定位完成，正在检查登录和打卡状态");
                 CheckinApi.Result result = CheckinApi.checkIn(this, point[0], point[1]);
                 CheckinSchedule.onAttemptResult(this, result, manual);
                 showResult(result.message);
@@ -52,6 +55,7 @@ public final class BackendCheckinService extends Service {
                         true, manual);
                 showResult("后台打卡失败，请打开应用查看");
             } finally {
+                CheckinSchedule.finishAttempt(this);
                 running = false;
                 stopForeground(STOP_FOREGROUND_REMOVE);
                 stopSelf(startId);
@@ -62,7 +66,11 @@ public final class BackendCheckinService extends Service {
 
     private void showResult(String message) {
         NotificationManager manager = getSystemService(NotificationManager.class);
-        if (manager != null) manager.notify(NOTIFICATION + 1, notification(message));
+        try {
+            if (manager != null) manager.notify(NOTIFICATION + 1, notification(message));
+        } catch (SecurityException ignored) {
+            // The in-app result remains available if notifications were revoked.
+        }
     }
 
     private void createChannel() {
