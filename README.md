@@ -48,3 +48,32 @@ ANDROID_HOME="$HOME/Library/Android/sdk" scripts/build-release.sh
 正式 APK 位于 `dist/csu-zhxg-checkin-v1.0.0.apk`。发布签名使用 Android 签名迁移记录：Android 9 及以上验证新的正式证书；Android 8 为兼容已安装的 beta，继续验证旧测试证书。维护者必须妥善备份本机正式签名密钥和迁移记录，否则将无法发布可覆盖安装的更新。
 
 已验证：DES/ECB/PKCS7 加密测试向量、21:00 闹钟时间计算、正式版构建与签名、Android `lintVitalRelease`、Android 模拟器中 H5 学校登录页加载及位置权限引导、beta.5 覆盖升级到 1.0.0。用户反馈真实手机手动后台打卡正常。尚未验证：跨日登录态自动续期、不同安卓厂商的后台限制、锁屏后次日 21:00 执行。
+
+## 电脑端（Windows / Python）使用
+
+仓库在 [`pc/csu_checkin.py`](pc/csu_checkin.py) 提供了桌面端命令行工具，复用相同的 CAS 认证、DES/ECB 加密和智慧学工接口逻辑；本机凭据使用 Windows DPAPI 加密保存在 `%LOCALAPPDATA%\csu-zhxg-checkin\`，不进入 Git 仓库。
+
+安装依赖（需 Python 3.10+）：
+
+```powershell
+pip install -r pc/requirements.txt
+```
+
+常用命令：
+
+```powershell
+# 1. 保存学号密码并验证后台登录（若学校要求验证码，可改用 browser-login）
+python pc/csu_checkin.py login --username 你的学号
+python pc/csu_checkin.py browser-login
+
+# 2. 设置默认打卡坐标（GCJ-02；若输入 GPS/WGS84 坐标可加 --wgs84）
+python pc/csu_checkin.py set-location --lng 经度 --lat 纬度
+
+# 3. 查看状态 / 立即打卡
+python pc/csu_checkin.py status
+python pc/csu_checkin.py checkin
+
+# 4. 开启 / 关闭 Windows 每天定时打卡（支持随机时间窗口，如 20:30-21:00）
+python pc/csu_checkin.py schedule --time 20:30 --jitter-minutes 30
+python pc/csu_checkin.py unschedule
+```

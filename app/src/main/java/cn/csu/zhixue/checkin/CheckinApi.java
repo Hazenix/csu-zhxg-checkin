@@ -35,6 +35,8 @@ final class CheckinApi {
     private static final String SERVICE = CAS + "?service=";
     private static final Pattern SCRIPT_REDIRECT = Pattern.compile(
             "window\\.location\\.href\\s*=\\s*['\"]([^'\"]+)['\"]");
+    private static final Pattern JS_UID = Pattern.compile("\\bvar\\s+uid\\s*=\\s*['\"]([^'\"]+)['\"]");
+    private static final Pattern JS_LZC = Pattern.compile("\\bvar\\s+lzc\\s*=\\s*['\"]([^'\"]*)['\"]");
     private static final String RANDOM_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
     static final class NeedLogin extends Exception {
@@ -270,9 +272,9 @@ final class CheckinApi {
                     + encode(encryptCasPassword(password, salt))
                     + "&captcha=&_eventId=submit&cllt=userNameLogin&dllt=generalLogin"
                     + "&lt=&execution=" + encode(execution) + "&rememberMe=true";
-            Response submitted = request("POST", CAS, "application/x-www-form-urlencoded", form);
+            Response submitted = request("POST", url, "application/x-www-form-urlencoded", form);
             if (submitted.location != null) {
-                return follow(new URL(new URL(CAS), submitted.location).toString()).url;
+                return follow(new URL(new URL(url), submitted.location).toString()).url;
             }
             throw new NeedLogin("账号密码登录未通过，可能需要验证码或二次验证；请在应用内手动登录");
         }
@@ -285,6 +287,14 @@ final class CheckinApi {
                 if (response.location != null) {
                     url = new URL(new URL(url), response.location).toString();
                     continue;
+                }
+                Matcher uidMatch = JS_UID.matcher(response.body);
+                if (uidMatch.find()) {
+                    Matcher lzcMatch = JS_LZC.matcher(response.body);
+                    String lzc = lzcMatch.find() ? lzcMatch.group(1) : "";
+                    String callbackWithUid = "https://zhxg.csu.edu.cn/znzhxgpt_h5/?uid="
+                            + encode(uidMatch.group(1)) + "&lzc=" + encode(lzc);
+                    return new Response(200, callbackWithUid, "", null);
                 }
                 Matcher script = SCRIPT_REDIRECT.matcher(response.body);
                 if (script.find()) {
